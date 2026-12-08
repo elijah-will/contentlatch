@@ -1,0 +1,36 @@
+---
+description: Architecture, PHP, and JavaScript conventions for ContentLatch source.
+globs: "**/*.php, admin/**/*.js, admin/**/*.css"
+alwaysApply: false
+---
+
+# ContentLatch development
+
+Follow `CONTRIBUTING.md` and `README.md`. Do not invent a second architecture or coding standard. There is no PHPCS config; match the surrounding file.
+
+## Layout
+
+- `includes/Domain` has no WordPress, ACF, or database calls.
+- `includes/Application` orchestrates use cases and presentation.
+- `includes/Infrastructure/WordPress` and `includes/Infrastructure/ACF` are the adapters.
+- `includes/Admin` wires admin screens. `admin/` is views, CSS, and JavaScript.
+- Keep that split. Do not call WordPress APIs from Domain to save a patch.
+
+## PHP
+
+- PHP requirement, text domain, and namespaces are whatever `contentlatch.php`, `composer.json`, and `ContentLatch\Plugin` declare now.
+- New PHP files use `declare(strict_types=1);`, the `ContentLatch\` namespace, and `@package ContentLatch`.
+- WordPress-loaded files exit when `ABSPATH` is not defined.
+- User-facing strings stay translation-ready with the plugin text domain.
+
+## JavaScript
+
+- Admin scripts are plain browser JavaScript in `admin/js/`, using the localized data and `wp.i18n` already in those files.
+- Do not add a bundler, framework, or jQuery for new code.
+
+## Changes
+
+- Prefer a small patch that preserves existing rule documents, capabilities, table names, and uninstall behavior.
+- Do not add a runtime dependency or refactor unrelated code.
+- Do not weaken, skip, or delete a test to make a change pass. Update tests when behavior changes.
+- Do not run `composer update` or `composer make-pot` unless the user explicitly asks. `make-pot` rewrites a tracked file.

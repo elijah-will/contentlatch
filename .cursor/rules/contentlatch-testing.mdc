@@ -1,0 +1,18 @@
+---
+description: Use when running ContentLatch tests, changing behavior, or using the local WordPress site. Covers PHPUnit, the saved environment, browser checks, and fixtures.
+alwaysApply: false
+---
+
+# ContentLatch testing
+
+The documented automated command is `composer test`, via `phpunit.xml.dist`. It does not boot WordPress. CI's PHP version is the `php-version` in `.github/workflows/tests.yml`. Read it; do not assume a number remembered from elsewhere.
+
+Declared WordPress, PHP, and ACF requirements come from the plugin header, `readme.txt`, and `ContentLatch\Plugin`. A version is tested only when that exact runtime executed the relevant check. Anything else is untested or documentation-only. Say which.
+
+When `/opt/contentlatch-dev/wordpress` exists, use it for manual checks at `http://127.0.0.1:8080`. The startup log is `/tmp/cursor/start-user/start-user.log`. Read the startup script for the local admin user. Do not print the password. Do not upgrade or replace that site's WordPress, PHP, or plugin set to try another version.
+
+UI and editor changes need a browser pass through the affected flow, not a screenshot of a static page. Check the browser console and new lines in `wp-content/debug.log`.
+
+Create fixtures with a unique id for this run. Record their post and rule ids and delete only those ids. Do not uninstall the symlinked plugin, drop the saved database, or clean up another run's data.
+
+Do not weaken a test to obtain a pass.

@@ -1,0 +1,17 @@
+---
+description: WordPress security rules for ContentLatch request handling, SQL, REST, AJAX, and audit export.
+globs: "**/*.php, admin/**/*.js"
+alwaysApply: false
+---
+
+# ContentLatch security
+
+Match the checks already used by `includes/Admin` and `includes/Infrastructure`. Report vulnerabilities through `SECURITY.md`. Do not open a public issue or put exploit steps in a commit, PR, or chat.
+
+- Authorize management actions with `ContentLatch\Infrastructure\WordPress\Capabilities`. Check a nonce with the action the controller already uses, and check it before any write.
+- Register admin AJAX on `wp_ajax_` hooks. Do not add `wp_ajax_nopriv_` for rule, audit, or export actions.
+- REST save handling must keep a permission check for the post being saved. Do not accept a client-supplied capability or user id as authority.
+- Validate and sanitize input at the boundary. Escape output in views and localized JavaScript. Do not build HTML from raw request data in `admin/js`.
+- Use `$wpdb->prepare()` for SQL that includes variable data. Keep schema install and uninstall on the existing `dbDelta` path in `AuditSchema`.
+- Audit CSV export stays behind the management capability and the per-run nonce in `AuditExportController`. Do not write export files into the web root or widen who can download them.
+- Do not log passwords, nonces, or full export bodies. Do not add outbound HTTP for plugin data. The product runs on the site.
