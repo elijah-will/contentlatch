@@ -90,13 +90,13 @@ Record the command and the result for every check.
 
 ### Reviewed revision
 
-The reviewed revision is `git rev-parse HEAD`, recorded in the manifest at the start. Repeat that command at the end. If the SHA changed, stop. The verdict cannot be `READY`.
+The reviewed revision is `git rev-parse HEAD`, recorded in the manifest at the start. Repeat that command at the end. If the SHA changed, the readiness verdict is `NOT READY`.
 
 `git status --short` at the start and the end must show the same tracked state.
 
-- Staged or unstaged changes to tracked files: the working tree is not the reviewed revision. Package only that revision. Verdict cannot be `READY`.
-- Untracked or ignored paths that `.distignore` at that revision excludes, including this skill under `.cursor/`, do not by themselves block `READY` and must not be packaged.
-- Any other untracked file blocks `READY`. Do not package it.
+- Staged or unstaged changes to tracked files are a dirty working tree. The readiness verdict is `NOT READY`. Package the reviewed SHA only. Do not report `NEEDS VALIDATION` for that tree.
+- Untracked or ignored paths that `.distignore` at that revision excludes, including this skill under `.cursor/`, do not make the tree dirty and must not be packaged.
+- Any other untracked file makes the tree dirty. The readiness verdict is `NOT READY`. Do not package it.
 
 ### Version and changelog
 
@@ -258,7 +258,7 @@ Write `/tmp/contentlatch-release-<id>.zip`. If `.distignore` at that SHA contain
 
 ```bash
 python3 - <<'PY'
-import fnmatch, os, subprocess, sys, zipfile
+import difflib, fnmatch, os, re, subprocess, sys, zipfile
 from pathlib import Path
 
 root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
@@ -312,8 +312,124 @@ allowed_overlay = {
     "includes/Plugin.php",
     "tests/Unit/PluginMetadataTest.php",
 }
+SEMVER = r"\d+\.\d+\.\d+"
+HEADER_LINE = re.compile(rf"^\s*\*\s*Version:\s*{SEMVER}\s*$")
+CONST_LINE = re.compile(rf"^\s*public const VERSION\s*=\s*'{SEMVER}';\s*$")
+STABLE_LINE = re.compile(rf"^Stable tag:\s*{SEMVER}\s*$")
+TEST_SAME = re.compile(rf"^\s*\$this->assertSame\('{SEMVER}', Plugin::VERSION\);\s*$")
+TEST_HEADER = re.compile(
+    r"^\s*\$this->assertMatchesRegularExpression\('/\^\\s\*\\\*\\s\*Version:\\s\*"
+    r"\d+\\\.\d+\\\.\d+\\s\*\$/m', \$header\);\s*$"
+)
+TEST_STABLE = re.compile(
+    rf"^\s*\$this->assertStringContainsString\('Stable tag: {SEMVER}', \$readme\);\s*$"
+)
+
+def extracted_version(line, escaped=False):
+    if escaped:
+        found = re.findall(r"\d+\\\.\d+\\\.\d+", line)
+        if len(found) != 1:
+            return None
+        return found[0].replace("\\.", ".")
+    found = re.findall(SEMVER, line)
+    return found[0] if len(found) == 1 else None
+
+def shaped_edit_problem(old_lines, new_lines, accept, authorized):
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=old_lines, b=new_lines).get_opcodes():
+        if tag == "equal":
+            continue
+        if tag != "replace" or (i2 - i1) != (j2 - j1):
+            return "unrelated edit"
+        for old_line, new_line in zip(old_lines[i1:i2], new_lines[j1:j2]):
+            problem = accept(old_line, new_line, authorized)
+            if problem:
+                return problem
+    return ""
+
+def accept_pattern(pattern, escaped=False):
+    def accept(old_line, new_line, authorized):
+        if pattern.fullmatch(old_line) is None or pattern.fullmatch(new_line) is None:
+            return "unrelated edit"
+        if extracted_version(new_line, escaped) != authorized:
+            return "version is not the authorized " + authorized
+        return ""
+    return accept
+
+def accept_test_line(old_line, new_line, authorized):
+    for pattern, escaped in ((TEST_SAME, False), (TEST_HEADER, True), (TEST_STABLE, False)):
+        if pattern.fullmatch(old_line) and pattern.fullmatch(new_line):
+            if extracted_version(new_line, escaped) != authorized:
+                return "version is not the authorized " + authorized
+            return ""
+    return "unrelated edit"
+
+def readme_problem(old, new, authorized):
+    old_lines, new_lines = old.splitlines(), new.splitlines()
+
+    def without_stable(lines):
+        indexes = [i for i, line in enumerate(lines) if STABLE_LINE.fullmatch(line)]
+        if len(indexes) != 1:
+            return None
+        index = indexes[0]
+        return lines[:index] + lines[index + 1 :], lines[index]
+
+    old_split, new_split = without_stable(old_lines), without_stable(new_lines)
+    if old_split is None or new_split is None:
+        return "unrelated edit"
+    old_rest, old_tag = old_split
+    new_rest, new_tag = new_split
+    if old_tag != new_tag and new_tag != f"Stable tag: {authorized}":
+        return "version is not the authorized " + authorized
+
+    def split_log(lines):
+        try:
+            index = lines.index("== Changelog ==")
+        except ValueError:
+            return None
+        return lines[: index + 1], lines[index + 1 :]
+
+    old_log, new_log = split_log(old_rest), split_log(new_rest)
+    if old_log is None or new_log is None or old_log[0] != new_log[0]:
+        return "unrelated edit"
+    old_body, new_body = old_log[1], new_log[1]
+    if new_body == old_body:
+        return ""
+    if not old_body or new_body[-len(old_body) :] != old_body:
+        return "unrelated edit"
+    headings = 0
+    for line in new_body[: len(new_body) - len(old_body)]:
+        if not line.strip():
+            continue
+        if line == f"= {authorized} =":
+            headings += 1
+            continue
+        if re.fullmatch(r"\* \S.*", line):
+            continue
+        return "unrelated edit"
+    if headings != 1:
+        return "unrelated edit"
+    return ""
+
+def overlay_problem(path, old, new, authorized):
+    if path == "contentlatch.php":
+        return shaped_edit_problem(
+            old.splitlines(), new.splitlines(), accept_pattern(HEADER_LINE), authorized
+        )
+    if path == "includes/Plugin.php":
+        return shaped_edit_problem(
+            old.splitlines(), new.splitlines(), accept_pattern(CONST_LINE), authorized
+        )
+    if path == "readme.txt":
+        return readme_problem(old, new, authorized)
+    if path == "tests/Unit/PluginMetadataTest.php":
+        return shaped_edit_problem(old.splitlines(), new.splitlines(), accept_test_line, authorized)
+    return "file is not a version-metadata file"
+
 overlay_bytes = {}
 if overlay:
+    authorized = os.environ.get("CONTENTLATCH_RELEASE_VERSION", "")
+    if re.fullmatch(SEMVER, authorized) is None:
+        sys.exit("candidate overlay refused; CONTENTLATCH_RELEASE_VERSION must be x.y.z")
     changed = set()
     for args in (
         ["git", "diff", "--name-only", "HEAD"],
@@ -333,9 +449,13 @@ if overlay:
     ]
     if untracked:
         sys.exit("candidate overlay refused; untracked files outside .distignore: " + ", ".join(untracked))
-    for rel in sorted(allowed_overlay):
-        if rel in changed:
-            overlay_bytes[rel] = (root / rel).read_bytes()
+    for rel in sorted(changed):
+        old = git_bytes(rel).decode()
+        new = (root / rel).read_text()
+        problem = overlay_problem(rel, old, new, authorized)
+        if problem:
+            sys.exit(f"candidate overlay refused; {rel}: {problem}")
+        overlay_bytes[rel] = new.encode()
 
 names = subprocess.check_output(
     ["git", "ls-tree", "-r", "--name-only", rev], cwd=root, text=True
@@ -361,7 +481,7 @@ PY
 
 Set `CONTENTLATCH_RELEASE_REV` to the manifest SHA and `CONTENTLATCH_RELEASE_ZIP` to this run's zip before running it. Leave `CONTENTLATCH_RELEASE_OVERLAY` unset for this assessment. If the script exits because `.distignore` contains a `!` negation, packaging is Not checked. That exit is not a product defect.
 
-`contentlatch-release` may set `CONTENTLATCH_RELEASE_OVERLAY=1` only after the user explicitly authorizes a version-metadata edit. The overlay may replace only `contentlatch.php`, `readme.txt`, `includes/Plugin.php`, and `tests/Unit/PluginMetadataTest.php`. Any other tracked change aborts the zip. Call that file a candidate package, not a `READY` result. The `.cursor/` exclusion still applies to every project rule and skill.
+`contentlatch-release` may set `CONTENTLATCH_RELEASE_OVERLAY=1` only after the user explicitly authorizes a version-metadata edit. Also set `CONTENTLATCH_RELEASE_VERSION` to that authorized `x.y.z`. Inside the four version files, the overlay accepts only the plugin header `Version` line, `public const VERSION`, the readme `Stable tag` line, a new top changelog section (`= x.y.z =` and its `*` bullets), and the version literals in `PluginMetadataTest`. Any other hunk, including other lines in those files, aborts the zip. The zip is a candidate package. The readiness verdict stays `NOT READY` while the working tree is dirty. The `.cursor/` exclusion still applies to every project rule and skill.
 
 Required in the zip, when those paths exist at the SHA: `contentlatch/contentlatch.php`, `uninstall.php`, `readme.txt`, `license.txt`, `includes/Autoloader.php`, `includes/`, `admin/`, and the pot file declared by the plugin header.
 
@@ -409,11 +529,9 @@ If a recorded resource is already gone, say so. If cleanup would touch anything 
 
 Use one of `READY`, `NOT READY`, or `NEEDS VALIDATION`.
 
-- `NOT READY` if any executed check failed or any blocker above is true. This outranks the other verdicts. A metadata or lockfile finding is a blocker only under the rules in [Automated checks](#automated-checks). A historical branding match is not a blocker.
-- `NEEDS VALIDATION` if nothing failed, but a required check was not run: saved site unavailable, functional UI not exercised, packaging not built, `.distignore` negations not evaluated, previous-release diff has no baseline, `composer audit` could not reach the advisory database, or the diff changes an integration or multisite behavior that is still Untested.
-- `READY` only when every required check passed for the reviewed SHA: version consistency, branding classification, WordPress.org inspection, Composer results classified as above, PHPUnit, PHP syntax, a zip of that SHA with this skill excluded, saved-site blocking and warning, audit, CSV export, disposable uninstall, and a real previous-release security diff with no blocker. Cleanup must have been limited to this run's manifest. Leftovers of those resources are non-blocking when the saved site and saved database were not touched. Untested integrations and other PHP or WordPress versions are allowed only when the diff does not change that surface and the matrix marks them Untested.
-
-Tracked working-tree changes, or a SHA that moved, cannot produce `READY`.
+- `NOT READY` if the working tree is dirty, the reviewed SHA changed, any executed check failed, or any blocker above is true. A dirty tree is `NOT READY`, not `NEEDS VALIDATION`, even when some checks were not run. This outranks the other verdicts. A metadata or lockfile finding is a blocker only under the rules in [Automated checks](#automated-checks). A historical branding match is not a blocker. An authorized candidate overlay zip does not change this verdict.
+- `NEEDS VALIDATION` only when the working tree is clean and nothing failed, but a required check was not run: saved site unavailable, functional UI not exercised, packaging not built, `.distignore` negations not evaluated, previous-release diff has no baseline, `composer audit` could not reach the advisory database, or the diff changes an integration or multisite behavior that is still Untested.
+- `READY` only for a clean tree of the reviewed SHA when every required check passed: version consistency, branding classification, WordPress.org inspection, Composer results classified as above, PHPUnit, PHP syntax, a zip of that SHA with this skill excluded, saved-site blocking and warning, audit, CSV export, disposable uninstall, and a real previous-release security diff with no blocker. Cleanup must have been limited to this run's manifest. Leftovers of those resources are non-blocking when the saved site and saved database were not touched. Untested integrations and other PHP or WordPress versions are allowed only when the diff does not change that surface and the matrix marks them Untested. A candidate overlay package is not a `READY` verdict.
 
 ## Report
 
