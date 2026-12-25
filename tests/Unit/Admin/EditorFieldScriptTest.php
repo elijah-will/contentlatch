@@ -106,7 +106,7 @@ final class EditorFieldScriptTest extends TestCase
         $this->assertStringContainsString('aria-expanded', $js);
         $this->assertStringContainsString('isExcerptDropdownOpen', $js);
         $this->assertMatchesRegularExpression(
-            '/function navigateGutenbergExcerpt\([^)]*\)\s*\{(?:(?!\n  function ).)*excerptControl\(\);(?:(?!\n  function ).)*openExcerptDropdownIfClosed\(\);/s',
+            '/function navigateGutenbergExcerpt\([^)]*\)\s*\{(?:(?!\n  function ).)*excerptControl\(\);(?:(?!\n  function ).)*openExcerptDropdownIfClosed\(\);(?:(?!\n  function ).)*openDataFormExcerptIfClosed\(\);/s',
             $js
         );
         $this->assertDoesNotMatchRegularExpression(
@@ -131,6 +131,15 @@ final class EditorFieldScriptTest extends TestCase
         $this->assertStringContainsString('.block-editor-writing-flow', $js);
         $this->assertStringNotContainsString('.editor-visual-editor', $js);
         $this->assertStringContainsString('.editor-post-featured-image', $js);
+        $this->assertStringContainsString('fieldset[data-field-id="featured_media"] .media-edit__picker-button', $js);
+        $this->assertStringContainsString('function featuredImageControl(', $js);
+        $this->assertStringContainsString('function focusCoreControl(', $js);
+        $this->assertStringContainsString('function dataFormExcerptControl(', $js);
+        $this->assertStringContainsString('function dataFormExcerptTrigger(', $js);
+        $this->assertStringContainsString('openDataFormExcerptIfClosed', $js);
+        $this->assertStringContainsString('closePublishSidebar', $js);
+        $this->assertStringNotContainsString('fieldset.media-edit', $js);
+        $this->assertStringNotContainsString('querySelector("fieldset.media-edit")', $js);
         $this->assertStringContainsString('openEditorPanel("featured-image")', $js);
         $this->assertStringContainsString('openEditorPanel("post-excerpt")', $js);
         $this->assertStringContainsString('contentlatchNavigateToField', $js);
@@ -188,6 +197,9 @@ final class EditorFieldScriptTest extends TestCase
         );
         $this->assertStringContainsString('openEditorPanel("featured-image")', $js);
         $this->assertStringContainsString('.editor-post-featured-image', $js);
+        $this->assertStringContainsString('featuredImageControl()', $js);
+        $this->assertStringContainsString('focusCoreControl(featuredImageControl())', $js);
+        $this->assertStringContainsString('fieldset[data-field-id="featured_media"]', $js);
         $this->assertStringContainsString('.acf-field[data-key="', $js);
         $this->assertStringContainsString('findFieldInRepeaterPath', $js);
         $this->assertStringContainsString('#title', $js);

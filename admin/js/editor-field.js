@@ -579,6 +579,43 @@
     return firstMatchIn(canvasDocuments(), selectors);
   }
 
+  function isFocusableNode(node) {
+    if (!node || node.disabled) {
+      return false;
+    }
+
+    var tag = node.tagName;
+    if (tag === "BUTTON" || tag === "SELECT" || tag === "TEXTAREA") {
+      return true;
+    }
+
+    if (tag === "INPUT") {
+      return node.type !== "hidden";
+    }
+
+    if (tag === "A") {
+      return !!node.getAttribute("href");
+    }
+
+    var tabIndex = node.getAttribute("tabindex");
+    return tabIndex !== null && tabIndex !== "-1";
+  }
+
+  function focusableControl(node) {
+    if (!node) {
+      return null;
+    }
+
+    if (isFocusableNode(node)) {
+      return node;
+    }
+
+    var candidate = node.querySelector(
+      'button, textarea, select, input:not([type="hidden"]), a[href], [role="button"][tabindex], [tabindex="0"]'
+    );
+    return isFocusableNode(candidate) ? candidate : null;
+  }
+
   function focusNode(node) {
     if (!node) {
       return false;
@@ -596,6 +633,25 @@
     return true;
   }
 
+  function focusCoreControl(node) {
+    var target = focusableControl(node);
+    if (!target) {
+      return false;
+    }
+
+    reveal(target, 0);
+    if (typeof target.focus === "function") {
+      try {
+        target.focus({ preventScroll: true });
+      } catch (error) {
+        target.focus();
+      }
+    }
+
+    var active = target.ownerDocument ? target.ownerDocument.activeElement : document.activeElement;
+    return active === target;
+  }
+
   function dispatchEditor(store) {
     return window.wp && wp.data && wp.data.dispatch ? wp.data.dispatch(store) : null;
   }
@@ -604,7 +660,16 @@
     return window.wp && wp.data && wp.data.select ? wp.data.select(store) : null;
   }
 
+  function closePublishSidebar() {
+    var editor = dispatchEditor("core/editor") || dispatchEditor("core/edit-post");
+    if (editor && typeof editor.closePublishSidebar === "function") {
+      editor.closePublishSidebar();
+    }
+  }
+
   function openDocumentSidebar() {
+    closePublishSidebar();
+
     var editPost = dispatchEditor("core/edit-post");
     if (editPost && typeof editPost.openGeneralSidebar === "function") {
       editPost.openGeneralSidebar("edit-post/document");
@@ -649,11 +714,90 @@
     return false;
   }
 
+  function translatedExcerptLabel() {
+    if (window.wp && wp.i18n && typeof wp.i18n.__ === "function") {
+      return String(wp.i18n.__("Excerpt") || "");
+    }
+
+    return "";
+  }
+
   function excerptControl() {
     return firstMatch([
       ".editor-post-excerpt textarea",
       ".editor-post-excerpt__dropdown__content textarea",
       ".editor-post-excerpt .components-textarea-control__input"
+    ]) || dataFormExcerptControl();
+  }
+
+  function dataFormExcerptControl() {
+    var label = translatedExcerptLabel();
+    if (!label) {
+      return null;
+    }
+
+    var dropdowns = document.querySelectorAll(".dataforms-layouts-panel__field-dropdown");
+    for (var i = 0; i < dropdowns.length; i++) {
+      var heading = dropdowns[i].querySelector("h2");
+      if (!heading || String(heading.textContent || "").trim() !== label) {
+        continue;
+      }
+
+      var textarea = dropdowns[i].querySelector("textarea");
+      if (textarea) {
+        return textarea;
+      }
+    }
+
+    return null;
+  }
+
+  function dataFormExcerptTrigger() {
+    var label = translatedExcerptLabel();
+    if (!label) {
+      return null;
+    }
+
+    var fields = document.querySelectorAll(".editor-sidebar .dataforms-layouts-panel__field-trigger");
+    var match = null;
+    for (var i = 0; i < fields.length; i++) {
+      var fieldLabel = fields[i].querySelector(".dataforms-layouts-panel__field-label");
+      if (!fieldLabel || String(fieldLabel.textContent || "").trim() !== label) {
+        continue;
+      }
+
+      if (match) {
+        return null;
+      }
+
+      match = fields[i].querySelector("button.dataforms-layouts-panel__field-trigger-icon");
+    }
+
+    return match;
+  }
+
+  function openDataFormExcerptIfClosed() {
+    if (dataFormExcerptControl()) {
+      return;
+    }
+
+    var trigger = dataFormExcerptTrigger();
+    if (!trigger || typeof trigger.click !== "function" || trigger.getAttribute("aria-expanded") === "true") {
+      return;
+    }
+
+    trigger.click();
+  }
+
+  function featuredImageControl() {
+    return firstMatch([
+      ".editor-post-featured-image button",
+      ".editor-post-featured-image__toggle",
+      ".editor-post-featured-image__preview",
+      'fieldset[data-field-id="featured_media"] .media-edit__picker-button',
+      'fieldset[data-field-id="featured_media"] [role="button"]',
+      ".editor-post-featured-image",
+      ".editor-post-featured-image__container"
     ]);
   }
 
@@ -688,7 +832,7 @@
   function navigateGutenbergExcerpt() {
     var control = excerptControl();
     if (control) {
-      return focusNode(control);
+      return focusCoreControl(control);
     }
 
     openDocumentSidebar();
@@ -696,11 +840,17 @@
 
     control = excerptControl();
     if (control) {
-      return focusNode(control);
+      return focusCoreControl(control);
     }
 
     openExcerptDropdownIfClosed();
-    return focusNode(excerptControl());
+    control = excerptControl();
+    if (control) {
+      return focusCoreControl(control);
+    }
+
+    openDataFormExcerptIfClosed();
+    return focusCoreControl(excerptControl());
   }
 
   function navigateGutenbergCore(fieldId) {
@@ -731,11 +881,7 @@
     if (fieldId === "featured_image") {
       openDocumentSidebar();
       openEditorPanel("featured-image");
-      return focusNode(firstMatch([
-        ".editor-post-featured-image",
-        ".editor-post-featured-image__container",
-        ".editor-post-featured-image button"
-      ]));
+      return focusCoreControl(featuredImageControl());
     }
 
     return false;
